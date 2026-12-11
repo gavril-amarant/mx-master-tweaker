@@ -125,9 +125,9 @@ class App:
             self.gesture = None
             self.gesture_state = hidpp.Status("off", "Turned off in the settings")
 
-    def _on_gesture(self, pressed: bool, position: tuple[int, int]) -> None:
-        """A gesture button press, arriving on the listener's own thread."""
-        self.engine.on_button("gesture", pressed, position)
+    def _on_gesture(self, source: str, pressed: bool, position: tuple[int, int]) -> None:
+        """A diverted button press, arriving on the listener's own thread."""
+        self.engine.on_button(source, pressed, position)   
 
     def _on_gesture_status(self, status) -> None:
         # A plain assignment, read by the settings window on its own timer. Touching Tk

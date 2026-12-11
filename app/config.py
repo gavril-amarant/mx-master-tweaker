@@ -61,6 +61,9 @@ BUTTONS: tuple[Button, ...] = (
     Button("x1", "Back button", "The lower of the two small thumb buttons"),
     Button("x2", "Forward button", "The upper of the two small thumb buttons"),
     Button("middle", "Wheel click", "Pressing the main scroll wheel down"),
+    Button("smartshift", "SmartShift (wheel mode)",
+       "The small button above the thumb wheel; toggles ratchet / free-spin natively",
+       passes_through=False),
 )
 
 BUTTON_BY_ID: dict[str, Button] = {button.id: button for button in BUTTONS}

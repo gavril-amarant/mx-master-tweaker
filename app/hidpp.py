@@ -56,6 +56,8 @@ FEATURE_DEVICE_NAME = 0x0005
 # Logitech's control id for the gesture button. 0x00C3 is the physical one under the
 # thumb; 0x00D7 is the virtual gesture control, which is not a button at all.
 CID_GESTURE = 0x00C3
+CID_MAP = {0x00C3: "gesture", 0x00C4: "smartshift"}
+CID_SMARTSHIFT = 0x00C4
 
 # setCidReporting flags, confirmed against the device:
 #   bit 0 is the divert setting, bit 1 says that setting is meaningful.
@@ -510,7 +512,6 @@ class GestureButton(threading.Thread):
         # shadowing it makes join() raise instead of waiting, so shutdown never finishes.
         self._stopping = threading.Event()
         self._channel: Channel | None = None
-        self._pressed = False
         self._reprog_index = 0
         self.status = Status("searching", "Looking for the mouse")
 
@@ -616,13 +617,16 @@ class GestureButton(threading.Thread):
                              "This mouse will not hand over its gesture button")
             self._close()
             return True  # the right device, but it said no; do not try the next one
+            
+        if not set_divert(channel, index, reprog, CID_SMARTSHIFT, True):
+            log.warning("SmartShift button is not divertable on this device")
+            # Don't fail the whole session — the gesture button still works
 
         self._set_status("active", f"Connected to {friendly}")
         self._listen(channel, index, reprog)
         return True
 
     def _listen(self, channel: Channel, device_index: int, reprog_index: int) -> None:
-        self._pressed = False
         self._reprog_index = reprog_index
         last_divert = time.monotonic()
 
@@ -638,31 +642,38 @@ class GestureButton(threading.Thread):
                 if not set_divert(channel, device_index, reprog_index, CID_GESTURE,
                                   True, on_other=self._handle):
                     raise OSError("the mouse stopped honouring diversion")
+                set_divert(channel, device_index, reprog_index, CID_SMARTSHIFT, True,
+                    on_other=self._handle)
 
-        if self._pressed:
-            # Never leave the engine believing the button is still held down.
-            self._pressed = False
-            self._report(False)
+        for cid in (CID_GESTURE, CID_SMARTSHIFT):
+            if getattr(self, f"_pressed_{cid:04x}", False):
+                setattr(self, f"_pressed_{cid:04x}", False)
+                self._report(False, cid)   
         try:
             set_divert(channel, device_index, reprog_index, CID_GESTURE, False,
                        on_other=None)
+            set_divert(channel, device_index, reprog_index, CID_SMARTSHIFT, False,
+                       on_other=None)
         except (ProtocolError, OSError):
-            log.debug("Could not hand the gesture button back; it returns on reconnect")
+            log.debug("Could not hand buttons back; they return on reconnect")   
 
     def _handle(self, frame: bytes) -> None:
-        """One frame from the mouse, which may or may not be a button notification."""
         held = diverted_controls(frame, self._reprog_index)
         if held is None:
             return
-        now = CID_GESTURE in held
-        if now != self._pressed:
-            self._pressed = now
-            self._report(now)
+        for cid in (CID_GESTURE, CID_SMARTSHIFT):
+            now = cid in held
+            was = getattr(self, f"_pressed_{cid:04x}", False)
+            if now != was:
+                setattr(self, f"_pressed_{cid:04x}", now)
+                self._report(now, cid)   
 
-    def _report(self, pressed: bool) -> None:
+
+    def _report(self, pressed: bool, cid: int) -> None:
         point = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(point))
+        source = CID_MAP.get(cid, f"0x{cid:04x}")
         try:
-            self._on_button(pressed, (point.x, point.y))
+            self._on_button(source, pressed, (point.x, point.y))
         except Exception:
-            log.exception("Gesture button handler failed")
+            log.exception("Button handler failed")   
